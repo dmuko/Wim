@@ -90,7 +90,7 @@ enum AddressCommand: Equatable {
     func run(on browser: Browser) {
         switch self {
         case .settings: browser.tuning = true
-        case .newTab: browser.newTab()
+        case .newTab: browser.newTabByHand()
         case .newPrivateTab: browser.newShyTab()
         case .newSpace: browser.askForSpace()
         case .bookmarks: browser.bookmarking = true
@@ -133,10 +133,10 @@ enum AddressCommand: Equatable {
     }
 
     /// Menu commands that make no sense from the field: it is already open,
-    /// there is nothing found to step through, or the key must be held.
+    /// there is nothing found to step through, or they are shortcut-only.
     private static let unoffered: Set<String> = [
         "file.openAddress", "edit.findNext", "edit.findPrevious", Command.recentTabs, "tabs.search",
-        "tabs.searchAll",
+        "tabs.searchAll", Command.downloadsPanel,
     ]
     /// Those the menu greys out without a web page in front.
     private static let needsPage: Set<String> = [

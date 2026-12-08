@@ -84,11 +84,40 @@ extension Browser {
     /// the site go as they always have, so moving about Gmail or Notion
     /// stays in the pin.
     func peeksFromPin(_ url: URL, in tab: Tab, on page: URL?) -> Bool {
-        guard prefs.pinsPeek, tab.pin != nil, !peekInFront, Browser.peekable(url),
+        guard tab.pin != nil, !peekInFront else { return false }
+        return Browser.pinWay(url, from: page, newWindow: false,
+                              pinsPeek: prefs.pinsPeek, linksNewTab: prefs.pinLinksOpenTabs) == .peek
+    }
+
+    /// Where a plain click in a pin's page takes `url`.
+    enum PinWay: Equatable {
+        /// Loads in the pin, as any tab's link does.
+        case stays
+        /// A loose tab of its own (Links from pinned tabs open in a new tab).
+        case tab
+        /// The peek over the pin (Open links from pins in a peek).
+        case peek
+    }
+
+    /// The one answer for every way a pin's link can go: a link in the
+    /// page, the same click asked about again at a redirect (Google's
+    /// /goto, t.co), and a new window the click asked for — a
+    /// target="_blank" link or window.open, as all of X's links out are.
+    /// `newWindow` is that last one. Links from pinned tabs open in a new
+    /// tab, when on, outranks the peek on all of them: a new window was a
+    /// peek before, the only way a pin's link still escaped the setting.
+    static func pinWay(_ url: URL, from page: URL?, newWindow: Bool,
+                       pinsPeek: Bool, linksNewTab: Bool) -> PinWay {
+        if newWindow {
+            if linksNewTab { return .tab }
+            return pinsPeek && peekable(url) ? .peek : .tab
+        }
+        if linksNewTab { return leavesPin(url, from: page) ? .tab : .stays }
+        guard pinsPeek, peekable(url),
               let there = url.host()?.lowercased(),
               let here = page?.host()?.lowercased()
-        else { return false }
-        return there != here && Vault.registrable(there) != Vault.registrable(here)
+        else { return .stays }
+        return there != here && Vault.registrable(there) != Vault.registrable(here) ? .peek : .stays
     }
 
     /// Whether a click from a pin's page at `page` to `url` takes it to
@@ -176,6 +205,38 @@ extension Browser {
         settleCapture(for: page)
         if let web = page.built { cancelDisplay(for: web) }
         page.close()
+        if #available(macOS 15.4, *) { Extensions.shared.peekChanged(in: self) }
+    }
+
+    /// Its tab's page gone to another window, picked there (see
+    /// Twins.takeLivePage): the peek goes with it, still open, as the tab is
+    /// the same tab there. Not closed, so nothing in it loads again. A
+    /// question up for it here is answered no, as hiding it answers one;
+    /// an alert, confirm, prompt or file chooser it was holding back goes
+    /// with it (handOverQuestions).
+    func handOverPeek() -> (page: Tab, held: [HeldQuestion])? {
+        guard let page = peekTab else { return nil }
+        putAwayPeekField()
+        peekPinch = 0
+        peekFill = false
+        peekTab = nil
+        peekFrom = nil
+        dropCertificateAsks(for: page.id)
+        settleCapture(for: page)
+        if let web = page.built { cancelDisplay(for: web) }
+        let held = handOverQuestions(for: page.id)
+        if #available(macOS 15.4, *) { Extensions.shared.peekChanged(in: self) }
+        return (page, held)
+    }
+
+    /// A peek handed over with its tab's page (see handOverPeek), over that
+    /// tab here: one at a time, as any new peek is.
+    func takePeek(_ page: Tab, held: [HeldQuestion], over tab: Tab) {
+        if peekTab != nil { closePeek() }
+        prepare(page)
+        takeQuestions(held, for: page.id)
+        peekTab = page
+        peekFrom = tab.id
         if #available(macOS 15.4, *) { Extensions.shared.peekChanged(in: self) }
     }
 

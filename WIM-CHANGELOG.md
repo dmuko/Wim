@@ -13,6 +13,12 @@ section becomes the notes on the GitHub release. See [FORK.md](FORK.md).
 
 ## Unreleased
 
+On Search 1.0.26 (289 commits since the last merge, 80 past 1.0.26): what those bring is under 1.0.25, 1.0.26 and Unreleased in [CHANGELOG.md](CHANGELOG.md).
+
+### Changed
+
+- Vim keys: `:set` knows the settings Search added since 1.0.24 (`downloads.icons`, `sidebar.icons.crossMiddle`, `sidebar.floating`, `window.lightsFullScreen`, `window.menuBarOver`, `address.floatingOnCommand`, `tabs.liquid.pins`, `tabs.newPrivate`, `tabs.newEveryTime`, `tabs.newAfterCurrent`, `tabs.livePages`, `tabs.sleep.dimWaitingPins`, `tabs.sleep.selfSaving`, `pins.colours`, `tabs.clearKeepsFront`, `sites.scripts`, `spaces.dots`, `spaces.heading`, `spaces.spreadPages`, `pins.sameTab`, `tabs.preview`, `pins.slash`, `newtab.high`, `passwords.apple.keep`, `cards.fill`, `keys.singleNavigation`, `keys.tabLinks`, `keys.escapeStops`, `media.keepKeys`, `swipe.taps`, `launcher.inSearch`), and follows `tabs.keysLeaveOutPins`, `media.click` and `start.fresh` as choices. Floating New Tab site chips stay hidden while Vim's command line (`:`) or bookmarks picker (`b`/`B`) is open, and the site card's sound row follows Search's new Auto-play setting. `swift test --filter 'VimSetTests|VimCommandLineTests'`
+
 ## 1.0.24.1 — 2026-12-01
 
 On Search 1.0.24 (140 commits since the last merge): what those bring is under 1.0.23 and 1.0.24 in [CHANGELOG.md](https://github.com/dmuko/Wim/blob/wim-1.0.24.1/CHANGELOG.md).

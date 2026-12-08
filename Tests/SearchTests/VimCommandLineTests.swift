@@ -282,4 +282,19 @@ final class VimCommandLineTests: XCTestCase {
             }($0) }, "and under the commands, those that begin with what is typed")
         }
     }
+
+    func testHomeTilesStayHiddenInCommandAndBookmarkModes() {
+        withTabs { browser, _ in
+            let saved = browser.prefs.homeTiles
+            defer { browser.prefs.homeTiles = saved }
+            browser.prefs.homeTiles = true
+            browser.newTab()
+            XCTAssertTrue(HomeTiles.showing(browser), "blank tab shows tiles")
+            browser.openCommandLine()
+            XCTAssertFalse(HomeTiles.showing(browser), "command line hides tiles")
+            browser.dismiss()
+            browser.openBookmarksField(newTab: true)
+            XCTAssertFalse(HomeTiles.showing(browser), "bookmarks field hides tiles")
+        }
+    }
 }
