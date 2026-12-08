@@ -136,6 +136,13 @@ struct ICloudLedger: Codable, Equatable {
     /// hardware UUID itself, and never sent anywhere. Optional, so a ledger
     /// from before it still reads.
     var mac: String?
+    /// The spaces, by id, in the last `spaces` list this Mac and iCloud
+    /// agreed on (taken from it, or saved in it): the base a conflict over
+    /// the list is merged against, so a space added on one Mac isn't taken
+    /// away by another Mac's list written before it saw it. Optional, so a
+    /// ledger without it still reads; without it there is no merge, and
+    /// the latest list wins as before.
+    var spacesAgreed: [UUID]?
 
     var deviceKey: String { "device." + device }
 
@@ -461,8 +468,21 @@ enum ICloudMerge {
 
     /// Joining: iCloud's pins, then each of ours not already there by id or
     /// by address.
+    /// A pin both have keeps the folder and the row it has here where
+    /// iCloud's says none (idea 1608): a copy written by a device that
+    /// doesn't know them, or one that had them flat, never takes a pin out
+    /// of its folder on a Mac joining.
     static func union(pins theirs: [PinDef], _ ours: [PinDef]) -> [PinDef] {
-        theirs + ours.filter { mine in !theirs.contains { $0.id == mine.id || $0.home == mine.home } }
+        let kept = theirs.map { def -> PinDef in
+            guard def.folder == nil || def.listed == nil,
+                  let mine = ours.first(where: { $0.id == def.id }) ?? ours.first(where: { $0.home == def.home })
+            else { return def }
+            var def = def
+            if def.listed == nil, mine.listed == true { def.listed = true }
+            if def.folder == nil, def.listed == true, let folder = mine.folder { def.folder = folder }
+            return def
+        }
+        return kept + ours.filter { mine in !theirs.contains { $0.id == mine.id || $0.home == mine.home } }
     }
 
     /// Joining: iCloud's bookmarks, then ours that aren't there by id or by
@@ -497,6 +517,23 @@ enum ICloudMerge {
         theirs + ours.filter { mine in !theirs.contains { $0.id == mine.id } }
     }
 
+    /// Two `spaces` lists written from the same agreed list (`agreed`, by
+    /// id), each without the other's changes: the record is one list, so
+    /// the newer would otherwise drop a space the older added (a space made
+    /// on one Mac, deleted days later by another Mac renaming or adding one
+    /// before it had fetched). A space both have stays, as the winner has
+    /// it; one only one side has stays if it was added there (not agreed),
+    /// and goes if it was agreed (deleted on the other side). In the
+    /// winner's order, the other side's additions after. No `agreed`: none
+    /// goes.
+    static func merge(spaces winner: [Space], _ loser: [Space], agreed: Set<UUID>?) -> [Space] {
+        let w = Set(winner.map(\.id)), l = Set(loser.map(\.id))
+        func keeps(_ id: UUID) -> Bool {
+            (w.contains(id) && l.contains(id)) || !(agreed?.contains(id) ?? false)
+        }
+        return winner.filter { keeps($0.id) } + loser.filter { !w.contains($0.id) && keeps($0.id) }
+    }
+
     // MARK: pin folders
 
     /// The record of a space's pin folders: pinfolders.<space>.
@@ -522,6 +559,25 @@ enum ICloudMerge {
     /// it is here, and a live folder's posts kept while its feed is the
     /// same. `joining`: ours iCloud doesn't have yet come after, so a Mac
     /// joining loses none of its own.
+    /// Whether another device's folders list takes every one of a space's
+    /// folders here, or two or more at once (idea 1608): far likelier a
+    /// Mac whose own list didn't read or hadn't come yet than folders
+    /// deleted one after another elsewhere. Taken, the pins here would be
+    /// left flat. Refused as an empty pins list is (#1764): ours stay and
+    /// go back up. One folder deleted elsewhere still carries.
+    static func dropsFolders(theirs: [PinFolder], mine: [PinFolder]) -> Bool {
+        let kept = Set(theirs.map(\.id))
+        let gone = mine.filter { !kept.contains($0.id) }.count
+        return gone > 0 && (theirs.isEmpty || gone >= 2)
+    }
+
+    /// Whether pins that came are rows (idea 1457): on a Mac whose pinned
+    /// rows were never switched either way, they show as rows, in their
+    /// folders, as on the Mac that sent them, rather than as squares.
+    static func bringsRows(_ defs: [PinDef]) -> Bool {
+        defs.contains { $0.listed == true }
+    }
+
     static func adopt(folders theirs: [PinFolder], local: [PinFolder], joining: Bool) -> [PinFolder] {
         var out = theirs.map { folder -> PinFolder in
             var folder = folder
@@ -656,6 +712,12 @@ protocol ICloudLocal: AnyObject {
     /// switch, as the folders this Mac made itself do.
     func pinFolders(_ space: UUID) -> [PinFolder]
     func adopt(pinFolders: [PinFolder], space: UUID)
+    /// Pins came that are rows (ICloudMerge.bringsRows): pinned rows shown
+    /// here, unless they were ever switched here, either way.
+    func showRows()
+    /// More than one space here, come from another Mac (idea 1457):
+    /// spaces shown, unless they were ever switched here, either way.
+    func showSpaces()
     func bookmarks() -> [Bookmark]
     func adopt(bookmarks: [Bookmark])
     func settings() -> SharedSettings
@@ -674,6 +736,8 @@ protocol ICloudLocal: AnyObject {
 extension ICloudLocal {
     /// None, for a stand-in that has no groups.
     func openGroups(for pages: [DeviceTabs.Page]) -> [DeviceTabs.Group]? { nil }
+    func showRows() {}
+    func showSpaces() {}
 }
 
 // MARK: - sync
@@ -1086,6 +1150,14 @@ final class ICloudSync: ObservableObject {
         let keys = ledger.values.keys.sorted { order($0) < order($1) }
         for key in keys { apply(key, joining: true) }
         ledger.joined = true
+        // The base a later conflict over spaces merges against: iCloud's
+        // list, the one both sides have read. Not ours: a space only this
+        // Mac has isn't in iCloud yet, and taken as agreed, another Mac's
+        // list written before it got there deleted it here. With no list in
+        // iCloud yet, none: nothing has been agreed, and another Mac joining
+        // at the same time, its list up first, would delete ours. Once ours
+        // is saved, that list is agreed (`saved`).
+        ledger.spacesAgreed = (ledger.values["spaces"].flatMap { ICloudMerge.decode([Space].self, $0) } ?? []).map(\.id)
         ledger.folders = true
         problem = nil
         synced()
@@ -1118,6 +1190,9 @@ final class ICloudSync: ObservableObject {
         guard engine != nil, ledger.joined else { return }
         catchUp()
         settleHome()
+        // After the home is settled, so a new Mac's own empty first space
+        // has gone and isn't one of the spaces it shows.
+        if !local.spacesOn, local.spaces().count > 1 { local.showSpaces() }
         let now = Date()
         var due: [String] = []
         // The tabs, stamped only when the list itself changed: the stamp in
@@ -1203,14 +1278,51 @@ final class ICloudSync: ObservableObject {
             save()
             return
         }
+        if key == "spaces", mergeSpaces(canonical, at: stamp, oursWins: ledger.oursWins(key, serverAt: stamp)) {
+            save()
+            return
+        }
         switch ledger.arrive(key, canonical: canonical, at: stamp) {
         case .stale:
             engine?.save([key])
         case .taken:
             raw[key] = data
             apply(key, joining: false)
+            // Taken, not refused (an empty list, one several short): agreed.
+            if key == "spaces", ledger.values[key] == canonical {
+                ledger.spacesAgreed = ICloudMerge.decode([Space].self, canonical)?.map(\.id)
+            }
         }
         save()
+    }
+
+    /// Another `spaces` list over the one here, each without the other's
+    /// changes (ICloudMerge.merge(spaces:)): when the newer alone would
+    /// take away a space the other added, the two are merged here and the
+    /// merge goes up, stamped after both. False when the newer one already
+    /// says it all, for the usual rules (latest wins, an empty list or one
+    /// several short refused) to take it.
+    private func mergeSpaces(_ canonical: Data, at stamp: Date, oursWins: Bool) -> Bool {
+        // No agreed list yet (a ledger from before it, until the first list
+        // is saved or taken): no merge, as before. Without a base a space
+        // only one side has can't be told added from deleted, and keeping
+        // it brought a space deleted on another Mac back, there too.
+        guard let agreed = ledger.spacesAgreed,
+              let theirs = ICloudMerge.decode([Space].self, canonical), !theirs.isEmpty else { return false }
+        let before = local.spaces()
+        let ours = before.map(ICloudMerge.forCloud)
+        let (winner, loser) = oursWins ? (ours, theirs) : (theirs, ours)
+        let merged = ICloudMerge.merge(spaces: winner, loser, agreed: Set(agreed))
+        guard Set(merged.map(\.id)) != Set(winner.map(\.id)),
+              !ICloudMerge.dropsSeveral(theirs: merged, before: before) else { return false }
+        let list = ICloudMerge.adopt(spaces: merged, local: before, home: local.home())
+        if list != before { local.adopt(spaces: list, removing: true) }
+        let mine = ledger.values["spaces"]
+        let after = max(ledger.at["spaces"] ?? .distantPast, stamp)
+        ledger.at["spaces"] = after
+        let out = ICloudMerge.outgoing(list.map(ICloudMerge.forCloud), over: oursWins ? mine : canonical, shape: .spaces)
+        refuseEmpty(["spaces": out])
+        return true
     }
 
     /// What came, as it came, until it is applied: the pins' rows are read
@@ -1265,10 +1377,17 @@ final class ICloudSync: ObservableObject {
             // here yet (its record still to come, or never): it is drawn
             // at the top of the rows until the folder comes, then in it.
             if defs != mine { local.adopt(pins: defs, space: space) }
+            if ICloudMerge.bringsRows(defs) { local.showRows() }
         } else if key.hasPrefix("pinfolders."), let space = UUID(uuidString: String(key.dropFirst("pinfolders.".count))) {
             guard local.spaces().contains(where: { $0.id == space }),
                   let theirs = ICloudMerge.decode([PinFolder].self, data) else { return }
             let mine = local.pinFolders(space)
+            // Every folder here, or several at once, taken away by another
+            // device's list (idea 1608): kept, and put back in iCloud.
+            if !joining, ICloudMerge.dropsFolders(theirs: theirs, mine: mine) {
+                refuseEmpty([key: ICloudMerge.outgoing(mine.map(ICloudMerge.forCloud), over: nil, shape: .folders)])
+                return
+            }
             let folders = ICloudMerge.adopt(folders: theirs, local: mine, joining: joining)
             if folders != mine { local.adopt(pinFolders: folders, space: space) }
         } else if key == "spaces" {
@@ -1360,9 +1479,19 @@ final class ICloudSync: ObservableObject {
         return (data, ledger.at[key] ?? Date(), ledger.fields[key])
     }
 
-    /// Saved in iCloud: the server's fields for next time.
-    func saved(_ key: String, fields: Data?) {
+    /// A ledger from before the agreed spaces list was kept: for tests.
+    func forgetAgreedSpaces() { ledger.spacesAgreed = nil }
+
+    /// Saved in iCloud: the server's fields for next time. `data`: what
+    /// the saved record held. The agreed spaces are those, not the list
+    /// here now: a newer one offered while that save was on its way isn't
+    /// in iCloud yet, and its new space taken as agreed was deleted here by
+    /// another Mac's list written before it got there.
+    func saved(_ key: String, fields: Data?, data: Data? = nil) {
         ledger.fields[key] = fields
+        if key == "spaces", let data = data ?? ledger.values[key] {
+            ledger.spacesAgreed = ICloudMerge.decode([Space].self, data)?.map(\.id)
+        }
         save()
     }
 
@@ -1370,6 +1499,11 @@ final class ICloudSync: ObservableObject {
     func conflict(_ key: String, serverData: Data?, serverAt: Date, fields: Data?) {
         ledger.fields[key] = fields
         if ledger.oursWins(key, serverAt: serverAt) {
+            if key == "spaces", let serverData, let theirs = canonical(key, serverData),
+               mergeSpaces(theirs, at: serverAt, oursWins: true) {
+                save()
+                return
+            }
             engine?.save([key])
             save()
         } else if let serverData {
@@ -1644,6 +1778,22 @@ final class MacSide: ICloudLocal {
     /// Kept, and every window told, which files its rows in them.
     func adopt(pinFolders folders: [PinFolder], space: UUID) { PinFolders.set(space, folders, from: nil) }
 
+    /// Only where the switch was never touched: a choice made here stands.
+    func showRows() {
+        let prefs = Shared.prefs
+        guard !prefs.listsPins, Store.settings.object(forKey: "pins.list") == nil else { return }
+        prefs.listsPins = true
+    }
+
+    /// Spaces from another Mac (idea 1457): a new install has them off,
+    /// and showed one space, the other Mac's Personal pins, and no spaces.
+    /// Only where the switch was never touched: a choice made here stands.
+    func showSpaces() {
+        let prefs = Shared.prefs
+        guard !prefs.usesSpaces, Store.settings.object(forKey: "spaces") == nil else { return }
+        prefs.usesSpaces = true
+    }
+
     func bookmarks() -> [Bookmark] { Profiles.bookmarks(Profile.personalID).roots }
 
     func adopt(bookmarks roots: [Bookmark]) { Profiles.bookmarks(Profile.personalID).adopt(roots) }
@@ -1788,7 +1938,9 @@ final class CloudKitEngine: ICloudEngine, CKSyncEngineDelegate, @unchecked Senda
                 owner.synced()
             }
         case .sentRecordZoneChanges(let changes):
-            let saved = changes.savedRecords.map { ($0.recordID.recordName, CloudKitEngine.fields(of: $0)) }
+            let saved = changes.savedRecords.map {
+                ($0.recordID.recordName, CloudKitEngine.fields(of: $0), $0.encryptedValues["data"] as? Data)
+            }
             var problems: [String] = []
             var actions: [@MainActor () -> Void] = []
             for failure in changes.failedRecordSaves {
@@ -1816,7 +1968,7 @@ final class CloudKitEngine: ICloudEngine, CKSyncEngineDelegate, @unchecked Senda
                 if let line = ICloudSync.upload(id.recordName, failed: error) { problems.append(line) }
             }
             await MainActor.run {
-                for (key, fields) in saved { owner.saved(key, fields: fields) }
+                for (key, fields, data) in saved { owner.saved(key, fields: fields, data: data) }
                 for action in actions { action() }
                 if let problem = problems.first { owner.failed(problem) } else if !saved.isEmpty { owner.sent() }
             }

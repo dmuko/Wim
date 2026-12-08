@@ -12,9 +12,9 @@ import SwiftUI
 //
 // A click there is ⌘L's editing, in place: the same field, the address in
 // it to type over, and the same suggestions hanging under the line rather
-// than in the middle of the page (Browser.inlineEdit). ⌘L types here too
-// while the line is on screen (idea 1435). A click anywhere else puts it away, as
-// Escape does. Search's own pages show their own address, and a tab with
+// than in the middle of the page (Browser.inlineEdit). ⌘L can use this line
+// or the floating field (#2200). A click anywhere else puts editing away,
+// as Escape does. Search's own pages show their own address, and a tab with
 // nothing in it what to type.
 
 enum AddressWidth: String, CaseIterable, Identifiable {
@@ -56,6 +56,9 @@ struct AddressLine: View {
     /// A tab's height in the column; the row's across the top.
     var height: CGFloat = 28
     var trailing: AnyView? = nil
+    /// The site card under the button's end of the line rather than its
+    /// start: across the top, where the line is a row's width (#1967).
+    var cardAtEnd = false
 
     /// The room after it, before the tabs across the top.
     static let after: CGFloat = 8
@@ -63,7 +66,7 @@ struct AddressLine: View {
     var body: some View {
         // The tab says when its address changes; the browser only which tab.
         if let tab = browser.active {
-            Shown(browser: browser, tab: tab, height: height, trailing: trailing).id(tab.id)
+            Shown(browser: browser, tab: tab, height: height, trailing: trailing, cardAtEnd: cardAtEnd).id(tab.id)
         }
     }
 
@@ -72,6 +75,7 @@ struct AddressLine: View {
         @ObservedObject var tab: Tab
         let height: CGFloat
         let trailing: AnyView?
+        let cardAtEnd: Bool
         @Environment(\.greys) private var greys
         @State private var frame: CGRect = .zero
         @State private var clicks: Any?
@@ -97,7 +101,7 @@ struct AddressLine: View {
                     if tab.isWeb {
                         button("slider.horizontal.3", help: "Site Settings") {
                             guard let under = line.view, let from = options.view else { return }
-                            SiteCardPanel.toggle(for: tab, in: browser, under: under, button: from)
+                            SiteCardPanel.toggle(for: tab, in: browser, under: under, button: from, trailing: cardAtEnd)
                         }
                         .background(ViewAnchor(box: options))
                     }
@@ -111,7 +115,7 @@ struct AddressLine: View {
             .background(greys.hover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .background(ViewAnchor(box: line))
             .contentShape(Rectangle())
-            .onTapGesture { if !browser.editing { browser.edit(); browser.inlineEdit = true } }
+            .onTapGesture { if !browser.editing { browser.edit(inAddressLine: true) } }
             .shortcutHelp("Type an address or a search", "file.openAddress")
             // ⌘L's suggestions, hanging under the line at its width.
             .overlay(alignment: .topLeading) {

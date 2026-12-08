@@ -118,6 +118,7 @@ extension SleepChoice: VimChoice {}
 extension Engine: VimChoice {}
 extension FloatStyle: VimChoice {}
 extension FloatOwn: VimChoice {}
+extension AutoplayChoice: VimChoice {}
 extension FastPages: VimChoice {}
 extension PeekChoice: VimChoice {}
 
@@ -141,6 +142,7 @@ enum VimSet {
         "downloads.folder": .settingsOnly("The downloads folder is picked in a panel"),
         "downloads.ask": .toggle(\.asksWhereToSave),
         "downloads.button": .toggle(\.alwaysShowsDownloads),
+        "downloads.icons": .toggle(\.downloadIcons),
         "downloads.screenshots": .toggle(\.screenshotsInDownloads),
         "downloads.open": .choice(\.downloadsOpening),
 
@@ -153,15 +155,20 @@ enum VimSet {
         "sidebar.hides": .toggle(\.sideHides),
         "sidebar.slides": .toggle(\.slidesColumn),
         "sidebar.foldIcons": .toggle(\.foldsToIcons),
+        "sidebar.icons.crossMiddle": .toggle(\.iconCrossInMiddle),
         "sidebar.foldStays": .toggle(\.foldStaysPut),
         "fold.saysOpenedBehind": .toggle(\.saysOpenedBehind),
         "fold.loadingLine": .toggle(\.showsLoadingLine),
         "layout.cards": .toggle(\.cards, glide: true),
         "layout.cardsFullScreen": .toggle(\.cardsInFullScreen),
+        "sidebar.floating": .toggle(\.floatingColumn),
+        "window.lightsFullScreen": .toggle(\.lightsInFullScreen),
+        "window.menuBarOver": .toggle(\.menuBarOverPage),
         "window.squareFolded": .toggle(\.squareFolded),
         "toolbar.left": .toggle(\.navigationLeft),
         "tabs.compact": .toggle(\.compactStrip, glide: true),
         "address.shown": .toggle(\.addressLine),
+        "address.floatingOnCommand": .toggle(\.floatingAddressOnCommand),
         "address.width": .choice(\.addressWidth),
         "address.place": .choice(\.addressPlace, glide: true),
         "scrollbars.fade": .toggle(\.scrollbarsFade),
@@ -170,6 +177,7 @@ enum VimSet {
         "window.glass.clear": .number(\.glassClear, 0...1),
         "window.glass.grain": .number(\.glassGrain, 0...1),
         "tabs.liquid": .toggle(\.liquidTabs),
+        "tabs.liquid.pins": .toggle(\.liquidPins),
         "sidebar.roomy": .toggle(\.roomyTabs, glide: true),
         "sidebar.roomy.squares": .toggle(\.roomySquares, glide: true),
         "sidebar.doorsUp": .toggle(\.doorsUp, glide: true),
@@ -202,6 +210,9 @@ enum VimSet {
                                      return true
                                  }),
         "tabs.privateWindow": .toggle(\.privateTabsInSeparateWindow),
+        "tabs.newPrivate": .toggle(\.newTabsArePrivate),
+        "tabs.newEveryTime": .toggle(\.newTabEveryTime),
+        "tabs.newAfterCurrent": .toggle(\.newTabAfterCurrent),
         "tabs.keepWindow": .toggle(\.keepWindowAfterLast),
         "tabs.closeWindowWithPage": .toggle(\.closesWindowWithLastPage),
         "tabs.closeUnderField": .toggle(\.closeUnderField),
@@ -209,10 +220,19 @@ enum VimSet {
         "home.tiles": .toggle(\.homeTiles),
         "tabs.switcherBehindFirst": .toggle(\.switcherBehindFirst),
         "tabs.switcherLeavesOutPins": .toggle(\.switcherLeavesOutPins),
-        "tabs.keysLeaveOutPins": .toggle(\.tabKeysLeaveOutPins),
+        "tabs.keysLeaveOutPins": .choice(values: [("all", "All pinned tabs"), ("squares", "Pinned squares only"), ("none", "No pinned tabs")],
+                                         read: { $0.tabKeyPins.rawValue },
+                                         write: { prefs, name in
+                                             guard let pins = TabKeyPins(rawValue: name) else { return false }
+                                             prefs.tabKeyPins = pins
+                                             return true
+                                         }),
         "tabs.lazy": .toggle(\.lazyTabs),
         "tabs.sleep": .choice(\.sleepChoice),
         "tabs.sleep.dim": .toggle(\.dimsSleepingTabs),
+        "tabs.sleep.dimWaitingPins": .toggle(\.dimsWaitingPins),
+        "tabs.sleep.selfSaving": .toggle(\.sleepsSelfSaving),
+        "pins.colours": .toggle(\.pinColours),
         "tabs.memory": .toggle(\.showsTabMemory),
         "tabs.close.after": .choice(values: lives.map { ($0.name, $0.life.title) },
                                     read: { prefs in lives.first { $0.life == prefs.tabLife }?.name ?? "" },
@@ -226,8 +246,10 @@ enum VimSet {
         "tabs.clickKeepsName": .toggle(\.tabClickKeepsName),
         "tabs.clickRenames": .toggle(\.tabClickRenames),
         "tabs.doubleClickTitleBar": .toggle(\.tabRowDoubleClickLikeTitleBar),
+        "tabs.clearKeepsFront": .toggle(\.clearKeepsFront),
         "tabs.tidy": .toggle(\.tidiesTitles),
         "tabs.mirror": .toggle(\.mirrorsTabs),
+        "tabs.livePages": .toggle(\.movesLivePages),
 
         // Browsing
         "search.engine": .choice(\.engine),
@@ -246,7 +268,7 @@ enum VimSet {
         "links.little.tabs": .toggle(\.linksFindTabs),
         "float.style": .choice(\.floatStyle),
         "float.own": .choice(\.floatOwn),
-        "media.click": .toggle(\.waitsForPlay),
+        "media.click": .choice(\.autoplay),
         "fullscreen.escapeTwice": .toggle(\.escapeTwice),
         "fullscreen.keepsWindow": .toggle(\.keepsWindow),
         "translate.target": .settingsOnly("The language is picked from the Mac's own"),
@@ -254,6 +276,7 @@ enum VimSet {
         "pages.capture.copyOnly": .toggle(\.copiesCapturesOnly),
         "hiding.shapes": .toggle(\.hidingShapes),
         "sites.styles": .settingsOnly("Always on: Settings lists the sites with a style, to take one off"),
+        "sites.scripts": .toggle(\.userScripts),
         "pages.120": .choice(\.fastPages),
         "autocorrect": .toggle(\.autocorrect),
         "inlinePredictions": .toggle(\.inlinePredictions),
@@ -264,20 +287,33 @@ enum VimSet {
         "spaces": .toggle(\.usesSpaces),
         "spaces.commandNumbers": .toggle(\.spacesOnCommand),
         "spaces.buttons": .toggle(\.spaceButtons),
+        "spaces.dots": .toggle(\.spaceDots),
+        "spaces.heading": .toggle(\.spaceHeading),
         "spaces.spread": .toggle(\.spreadDoor),
+        "spaces.spreadPages": .toggle(\.spreadPages),
         "profiles": .settingsOnly("A new profile is named in a dialog"),
         "profiles.oneWindow": .toggle(\.profilesInOneWindow),
         "spaces.links": .toggle(\.sendsLinksToSpaces),
         "links.ask": .toggle(\.asksSpaceForLinks),
+        "pins.sameTab": .toggle(\.pinsSameTab),
         "pins.list": .toggle(\.listsPins),
         "pins.folderPeek": .toggle(\.pinFolderPeek),
+        "tabs.preview": .toggle(\.tabPreviews),
+        "pins.slash": .toggle(\.pinSlash),
         "pins.crossDeletes": .toggle(\.pinCrossDeletes),
         "pins.commandNewTab": .toggle(\.pinCommandOpensTab),
         "pins.linksNewTab": .toggle(\.pinLinksOpenTabs),
         "newtab.floating": .toggle(\.floatingNewTab),
         "field.window": .toggle(\.fieldOnWindow),
+        "newtab.high": .toggle(\.newTabFieldHigh),
         "newtab.arc": .toggle(\.arcTabPopup),
-        "start.fresh": .toggle(\.startsFresh),
+        "start.fresh": .choice(values: [("continue", "Continue where you left off"), ("newTab", "Open a New Tab page")],
+                               read: { $0.startupMode.rawValue },
+                               write: { prefs, name in
+                                   guard let mode = Preferences.StartupMode(rawValue: name) else { return false }
+                                   prefs.startupMode = mode
+                                   return true
+                               }),
         "news.note": .toggle(\.updateNote),
 
         // Passwords, Privacy
@@ -287,7 +323,9 @@ enum VimSet {
         "passwords.fill.prove": .toggle(\.asksBeforeFilling),
         "passkeys": .toggle(\.passkeys),
         "passwords.apple": .toggle(\.applePasswords),
+        "passwords.apple.keep": .toggle(\.appleStaysConnected),
         "contacts.fill": .settingsOnly("macOS asks whether Wim may read Contacts"),
+        "cards.fill": .settingsOnly("Saved cards check whether this copy can use the keychain"),
         "shield": .toggle(\.shielded),
         "sites.keep": .toggle(\.keepsSignIns, inverted: true),
         "privacy.clickIDs": .toggle(\.removesClickIDs),
@@ -306,7 +344,12 @@ enum VimSet {
         "split.controls": .toggle(\.splitControls),
         "tabs.dropOnto": .toggle(\.splitsOnDrop),
         "tabs.splitRow": .toggle(\.splitsSideBySide),
+        "keys.singleNavigation": .toggle(\.singleKeyNavigation),
         "keys.backspaceBack": .toggle(\.backspaceGoesBack),
+        "keys.tabLinks": .toggle(\.tabHighlightsLinks),
+        "keys.escapeStops": .toggle(\.escapeStopsLoading),
+        "media.keepKeys": .toggle(\.keepsMediaKeys),
+        "swipe.taps": .toggle(\.swipeTaps),
         "autoscroll": .toggle(\.autoScroll),
         "wheel.smooth": .toggle(\.wheelGlides),
         "bookmarks.fromMenu": .settingsOnly("Bookmark and Go to selected address are two ticks of one row"),
@@ -317,6 +360,7 @@ enum VimSet {
         "vim.commands": .settingsOnly("A button: ? lists the commands too, Tab to them"),
         "launcher.on": .toggle(\.launcher),
         "launcher.key": .settingsOnly("The key is pressed into its box"),
+        "launcher.inSearch": .toggle(\.launcherInSearch),
         "launcher.little": .toggle(\.launcherLittle),
 
         // About
